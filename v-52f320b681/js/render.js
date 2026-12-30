@@ -34,6 +34,7 @@ precision highp usampler2D;
 `;
 
 const NOISE = `
+uniform int uOnce;   // always 1: Windows writes out every loop whose length it knows, and then takes half a minute to start
 // Whole numbers, because the usual fract() trick leaves seams.
 float hash(vec2 p) {
   uvec2 q = uvec2(ivec2(floor(p))) * uvec2(1597334677u, 3812015801u);
@@ -75,6 +76,7 @@ const BAKE_FS = HEAD + NOISE + `
 in vec2 vWorld;
 uniform usampler2D uTiles;   // kind, flags, the natural ground under or around it
 uniform ivec2 uMap;
+uniform int uTurn;           // 0 paints the strongest kind of ground, 1 lays the second one over it
 uniform int uWall;           // 0 cliff, 1 masonry, 2 the walls of a room, 3 cave, 4 broken masonry in the open
 uniform vec3 uPal[10];       // grass, grass in shade, earth, rock, shallow water, deep water, stone floor, boards, wall, trim
 out vec4 result;
@@ -86,13 +88,12 @@ bool wallAt(vec2 p, vec2 bend) {
   vec2 g = p + bend - 0.5, i = floor(g), f = g - i;
   ivec2 c = ivec2(i);
   float w = 0.0;
-  for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) if (tile(c + ivec2(x, y)).r == 14u) w += (x == 1 ? f.x : 1.0 - f.x) * (y == 1 ? f.y : 1.0 - f.y);
+  for (int y = 0; y < 2 * uOnce; y++) for (int x = 0; x < 2 * uOnce; x++) if (tile(c + ivec2(x, y)).r == 14u) w += (x == 1 ? f.x : 1.0 - f.x) * (y == 1 ? f.y : 1.0 - f.y);
   return w > 0.5;
 }
 
-vec3 grass(vec2 p, float shade, float lush) {
-  float big = cloud(p * 0.16), mid = cloud(p * 0.7 + 9.0);
-  vec2 dab = stones(vec2(p.x * 3.6 + mid * 1.6, p.y * 6.4)), fleck = stones(vec2(p.x * 9.0, p.y * 14.0) + mid);
+vec3 grass(vec2 p, float shade, float lush, float mid, vec2 dab, vec2 fleck) {
+  float big = cloud(p * 0.16);
   vec3 c = mix(uPal[0], uPal[1], smoothstep(0.35, 0.75, big * 0.7 + mid * 0.3) * 0.62 + shade * 0.5);
   c *= 0.93 + 0.13 * dab.y + 0.08 * fleck.y;
   c = mix(c, c * vec3(1.16, 1.12, 0.86) + 0.02, smoothstep(0.55, 0.8, mid) * 0.5);
@@ -109,8 +110,7 @@ vec3 grass(vec2 p, float shade, float lush) {
   return c;
 }
 
-vec3 cobbles(vec2 p, vec3 m) {
-  vec2 s = stones(p * vec2(3.5, 4.3)), up = stones((p - vec2(0.022, 0.026)) * vec2(3.5, 4.3));
+vec3 cobbles(vec2 p, vec3 m, vec2 s, vec2 up) {
   vec3 c = m * (0.92 + 0.14 * s.y + 0.08 * noise(p * 9.0));
   c = mix(c, c * vec3(1.05, 0.98, 0.9), step(0.7, fract(s.y * 7.0)));
   c *= 1.0 + 0.16 * (smoothstep(0.3, 0.02, up.x) * step(0.12, s.x) * -1.0 + smoothstep(0.1, 0.4, s.x) * 0.6);
@@ -118,16 +118,23 @@ vec3 cobbles(vec2 p, vec3 m) {
 }
 
 vec3 surface(int kind, vec2 p, float shade, float lush) {
-  float mid = cloud(p * 0.8 + 3.0), fine = noise(p * 11.0);
-  if (kind == 0) return grass(p, shade, lush);
+  float mid = cloud(kind == 0 ? p * 0.7 + 9.0 : p * 0.8 + 3.0), fine = noise(p * 11.0);
+  // Every kind of ground has its stones from the same two calls: a call in each kind made Windows take half a minute to start.
+  vec2 at = p * 5.0, over = p * 5.6;
+  if (kind == 0) { at = vec2(p.x * 3.6 + mid * 1.6, p.y * 6.4); over = vec2(p.x * 9.0, p.y * 14.0) + mid; }
+  else if (kind == 2) { at = p * vec2(3.5, 4.3); over = (p - vec2(0.022, 0.026)) * vec2(3.5, 4.3); }
+  else if (kind == 4) at = p * vec2(1.4, 2.4) + mid;
+  else if (kind == 5) at = p * 0.7 + mid * 0.5;
+  else if (kind == 7) at = p * vec2(1.2, 1.6) + mid;
+  vec2 s = stones(at), g = stones(over);
+  if (kind == 0) return grass(p, shade, lush, mid, s, g);
   if (kind == 1) {
-    vec2 s = stones(p * 5.0);
     vec3 c = uPal[2] * (0.9 + 0.2 * mid + 0.06 * fine);
     c = mix(c, uPal[2] * (0.74 + s.y * 0.44), step(0.8, s.y) * smoothstep(0.08, 0.16, s.x));
     c *= 1.0 - 0.1 * smoothstep(0.55, 0.62, noise(vec2(p.x * 1.4, p.y * 4.6)));
     return c;
   }
-  if (kind == 2) return cobbles(p, uPal[6]);
+  if (kind == 2) return cobbles(p, uPal[6], s, g);
   if (kind == 3) {
     float dune = sin(p.y * 7.0 + cloud(p * 0.5) * 9.0 + p.x * 0.7);
     vec3 c = vec3(0.96, 0.85, 0.61) * (0.94 + 0.1 * mid);
@@ -136,12 +143,10 @@ vec3 surface(int kind, vec2 p, float shade, float lush) {
     return mix(c, c * 0.8, step(0.86, hash(k)) * smoothstep(0.2, 0.1, length(d * vec2(1.0, 1.5))) * 0.7);
   }
   if (kind == 4) {
-    vec2 s = stones(p * vec2(1.4, 2.4) + mid);
     vec3 c = mix(vec3(0.86, 0.92, 1.0), vec3(1.0, 1.0, 1.0), smoothstep(0.3, 0.65, mid)) * (0.97 + 0.04 * s.y);
     return mix(c, vec3(0.78, 0.86, 0.98), smoothstep(0.64, 0.72, noise(vec2(p.x * 1.1, p.y * 3.4) + 5.0)) * 0.45) + step(0.975, hash(p * 17.0)) * 0.05;
   }
   if (kind == 5) {
-    vec2 s = stones(p * 0.7 + mid * 0.5);
     vec3 c = mix(vec3(0.6, 0.83, 0.95), vec3(0.8, 0.94, 1.0), mid);
     c = mix(c, vec3(0.95, 1.0, 1.0), smoothstep(0.035, 0.012, s.x) * 0.8);
     float glint = fract((p.x + p.y * 0.5) * 0.4 + mid * 0.2);
@@ -153,10 +158,8 @@ vec3 surface(int kind, vec2 p, float shade, float lush) {
     return mix(c, vec3(0.5, 0.56, 0.5), pool * 0.55) * (0.96 + 0.08 * fine);
   }
   if (kind == 7) {
-    vec2 s = stones(p * vec2(1.2, 1.6) + mid);
     vec3 c = uPal[6] * (0.86 + 0.2 * s.y + 0.14 * (mid - 0.5));
     c *= mix(0.8, 1.0, smoothstep(0.01, 0.06, s.x));
-    vec2 g = stones(p * 5.6);
     return mix(c, uPal[6] * (0.72 + g.y * 0.6), step(0.95, g.y) * 0.7 * smoothstep(0.08, 0.16, g.x));
   }
   return uPal[4];
@@ -200,35 +203,48 @@ vec3 built(int kind, vec2 p, uint flags) {
   return mix(m, m * 1.25, step(0.8, noise(p * 13.0)) * 0.4);
 }
 
-/** The floor at a point, and how much it is water (0.5 at the bank, 1 far out). */
-vec4 ground(vec2 p, vec2 bend) {
-  uvec4 here = tile(ivec2(floor(p)));
-  if (here.r >= 9u && here.r < 14u) return vec4(built(int(here.r), p, here.g), 0.0);
+/** The two strongest kinds of ground round a point and how strong they are. */
+void blend(vec2 p, vec2 bend, out int one, out int two, out float a, out float b, out float shade, out float lush) {
   vec2 g = p + bend - 0.5, i = floor(g), f = g - i;
   f = mix(f, f * f * (3.0 - 2.0 * f), 0.5);
   float w[9];
   for (int n = 0; n < 9; n++) w[n] = 0.0;
-  float shade = 0.0, lush = 0.0;
-  for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
+  shade = 0.0; lush = 0.0;
+  for (int y = 0; y < 2 * uOnce; y++) for (int x = 0; x < 2 * uOnce; x++) {
     uvec4 t = tile(ivec2(i) + ivec2(x, y));
     float k = (x == 1 ? f.x : 1.0 - f.x) * (y == 1 ? f.y : 1.0 - f.y);
     w[int(t.b)] += k;
     if (t.g == 2u) shade += k;
     if (t.g == 3u) lush += k;
   }
-  int one = 0, two = 0;
-  float a = -1.0, b = -1.0;
-  for (int n = 0; n < 9; n++) { if (w[n] > a) { b = a; two = one; a = w[n]; one = n; } else if (w[n] > b) { b = w[n]; two = n; } }
-  vec3 c = surface(one, p, shade, lush);
+  one = 0; two = 0; a = -1.0; b = -1.0;
+  for (int n = 0; n < 9 * uOnce; n++) { if (w[n] > a) { b = a; two = one; a = w[n]; one = n; } else if (w[n] > b) { b = w[n]; two = n; } }
+}
+float over = 0.0;            // how much of the second kind shows
+bool made(vec2 p) { uint kind = tile(ivec2(floor(p))).r; return kind >= 9u && kind < 14u; }
+
+/** The floor at a point, and how much it is water (0.5 at the bank, 1 far out). */
+vec4 ground(vec2 p, vec2 bend) {
+  if (made(p)) { uvec4 here = tile(ivec2(floor(p))); return vec4(built(int(here.r), p, here.g), 0.0); }
+  int one, two;
+  float a, b, shade, lush;
+  blend(p, bend, one, two, a, b, shade, lush);
   float gap = a - b;
+  // One kind each time: with both in one program Windows took half a minute to start
+  vec3 c = uTurn == 1 && two == 8 ? uPal[2] * 0.82 : surface(uTurn == 1 ? two : one, p, shade, lush);
   if (b > 0.0 && one != 8) {
-    vec3 other = two == 8 ? uPal[2] * 0.82 : surface(two, p, shade, lush);
-    c = mix(mix(c, other, 0.5), c, smoothstep(0.0, 0.09, gap));
+    over = 0.5 - 0.5 * smoothstep(0.0, 0.09, gap);
     // A darker lip where grass and snow lie over lower ground
     c *= 1.0 - 0.17 * smoothstep(0.16, 0.05, gap) * (one == 0 || one == 4 ? 0.3 : 1.0);
   }
   if (one == 8) c = mix(uPal[4], uPal[5], smoothstep(0.55, 1.0, a) * 0.8 + 0.25 * (cloud(p * 0.5) - 0.5));
   return vec4(c, one == 8 ? a : 0.0);
+}
+bool water(vec2 p, vec2 bend) {
+  int one, two;
+  float a, b, shade, lush;
+  blend(p, bend, one, two, a, b, shade, lush);
+  return !made(p) && one == 8 && a > 0.0;
 }
 
 vec3 face(vec2 p, float t, float high) {      // t: 0 at the foot, 1 at the top
@@ -264,24 +280,28 @@ void main() {
   vec2 p = vWorld;
   vec2 bend = vec2(noise(p * 1.3) + noise(p * 3.4 + 4.0) * 0.45, noise(p * 1.3 + 40.0) + noise(p * 3.4 + 60.0) * 0.45) - 0.72;
   vec2 rough = bend * 0.42;
-  if (wallAt(p, rough)) {
+  bool wall = wallAt(p, rough);
+  vec4 c = ground(p, wall ? rough : bend * 0.5);
+  if (uTurn == 1 && (over <= 0.0 || (wall && uWall != 0))) discard;
+  if (wall) {
     float high = uWall == 2 ? 1.95 : uWall == 1 ? 1.7 : uWall == 3 ? 1.5 : 1.25, foot = 9.0, back = 9.0;
-    for (int n = 1; n <= 20; n++) { float d = float(n) * 0.1; if (!wallAt(p + vec2(0.0, d), rough)) { foot = d; break; } }
-    if (foot < 9.0) { float lo = foot - 0.1, hi = foot; for (int n = 0; n < 4; n++) { float m = (lo + hi) * 0.5; if (wallAt(p + vec2(0.0, m), rough)) lo = m; else hi = m; } foot = hi; }
-    for (int n = 1; n <= 20; n++) { float d = float(n) * 0.1; if (!wallAt(p - vec2(0.0, d), rough)) { back = d; break; } }
+    for (int n = 1; n <= 20 * uOnce; n++) { float d = float(n) * 0.1; if (!wallAt(p + vec2(0.0, d), rough)) { foot = d; break; } }
+    if (foot < 9.0) { float lo = foot - 0.1, hi = foot; for (int n = 0; n < 4 * uOnce; n++) { float m = (lo + hi) * 0.5; if (wallAt(p + vec2(0.0, m), rough)) lo = m; else hi = m; } foot = hi; }
+    for (int n = 1; n <= 20 * uOnce; n++) { float d = float(n) * 0.1; if (!wallAt(p - vec2(0.0, d), rough)) { back = d; break; } }
     if (foot + back < high + 0.26) high = max(0.3, foot + back - 0.26);
     float rim = uWall == 0 ? (noise(vec2(p.x * 2.6, 3.0)) - 0.5) * 0.16 : 0.0;
     if (foot < high + rim) {
+      if (uTurn == 1) discard;
       result = vec4(face(p, clamp(foot / high, 0.0, 1.0), high), 1.0);
       if (uWall == 0) result.rgb = mix(result.rgb, uPal[1] * 0.62, smoothstep(high + rim - 0.15, high + rim - 0.1, foot + 0.05 * noise(p * 9.0)));
       return;
     }
     vec3 cap;
     float edge = 9.0;
-    for (int n = 0; n < 12; n++) { float t = float(n) * 0.5236; for (int k = 1; k <= 5; k++) { float d = float(k) * 0.12; if (!wallAt(p + vec2(cos(t), sin(t)) * d, rough)) { edge = min(edge, d); break; } } }
+    for (int n = 0; n < 12 * uOnce; n++) { float t = float(n) * 0.5236; for (int k = 1; k <= 5 * uOnce; k++) { float d = float(k) * 0.12; if (!wallAt(p + vec2(cos(t), sin(t)) * d, rough)) { edge = min(edge, d); break; } } }
     float brow = foot - high;
     if (uWall == 0) {
-      cap = ground(p, rough).rgb * 1.05;
+      cap = c.rgb * 1.05;
       cap *= mix(0.72, 1.0, smoothstep(0.0, 0.1, brow)) * mix(0.82, 1.0, smoothstep(0.1, 0.3, edge));
     } else if (uWall == 4) {
       cap = uPal[8] * (1.02 + 0.12 * hash(floor(p * vec2(1.6, 3.0)) + 2.0)) * mix(0.7, 1.0, smoothstep(0.0, 0.06, brow));
@@ -291,20 +311,18 @@ void main() {
       cap = mix(uWall == 2 ? uPal[7] * 0.7 : uWall == 3 ? uPal[3] * 0.6 : uPal[8] * 0.66, dark, smoothstep(0.1, uWall == 3 ? 0.6 : 0.2, min(edge, brow + 0.1) + (uWall == 3 ? (cloud(p * 2.0) - 0.5) * 0.3 : 0.0)));
       cap *= mix(0.7, 1.0, smoothstep(0.0, 0.04, brow));
     }
-    result = vec4(cap, 1.0);
+    result = vec4(cap, uTurn == 1 ? over : 1.0);
     return;
   }
-  vec4 c = ground(p, bend * 0.5);
+  // The far bank is a small step down to the water
   if (c.a > 0.0) {
-    // The far bank is a small step down to the water
-    vec4 bank = ground(p - vec2(0.0, 0.2), bend * 0.5);
-    if (bank.a <= 0.0) { result = vec4(uPal[2] * vec3(0.62, 0.56, 0.56) * (0.85 + 0.3 * noise(p * vec2(8.0, 3.0))), 1.0); return; }
+    if (!water(p - vec2(0.0, 0.2), bend * 0.5)) { result = vec4(uPal[2] * vec3(0.62, 0.56, 0.56) * (0.85 + 0.3 * noise(p * vec2(8.0, 3.0))), 1.0); return; }
   }
   // Shade at the foot of walls: they stand to the north and west of it
   float shade = 0.0;
-  for (int n = 1; n <= 4; n++) { float d = float(n) * 0.13; if (wallAt(p - vec2(d * 0.55, d), rough)) shade = max(shade, 1.0 - d / 0.65); if (wallAt(p - vec2(d, 0.0), rough)) shade = max(shade, 0.7 - d); }
+  for (int n = 1; n <= 4 * uOnce; n++) { float d = float(n) * 0.13; if (wallAt(p - vec2(d * 0.55, d), rough)) shade = max(shade, 1.0 - d / 0.65); if (wallAt(p - vec2(d, 0.0), rough)) shade = max(shade, 0.7 - d); }
   c.rgb *= mix(vec3(1.0), vec3(0.62, 0.55, 0.7), shade * 0.85);
-  result = vec4(c.rgb, c.a > 0.0 ? 0.5 - 0.5 * clamp((c.a - 0.5) * 2.0, 0.0, 1.0) : 1.0);
+  result = vec4(c.rgb, uTurn == 1 ? over : c.a > 0.0 ? 0.5 - 0.5 * clamp((c.a - 0.5) * 2.0, 0.0, 1.0) : 1.0);
 }`;
 
 const FLOOR_FS = HEAD + NOISE + `
@@ -538,10 +556,11 @@ export function createRenderer(canvas) {
   const own = (x, y, k = 0) => table[(((x * 73 + y * 179 + k * 401) % 1021) + 1021) % 1021];
   const any = (low, high) => low + Math.random() * (high - low);
 
-  let programs, artTexture, groundTexture, groundFrame, dummy, corners, sprites, pools, light = null, lost = false;
+  let programs, artTexture, groundTexture, groundFrame, dummy, corners, sprites, pools, light = null, lost = false, finished = false;
   let time = 0, frame = 0, last = performance.now(), painted = 0, spent = 0, freely = true;
   const times = { frame: 0, map: 0 };
 
+  /** Starts building a program. The browser goes on with that in the background, as long as nobody asks how it went. */
   function program(vertex, fragment, names) {
     const p = gl.createProgram();
     for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
@@ -551,10 +570,21 @@ export function createRenderer(canvas) {
       gl.attachShader(p, shader);
     }
     gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error('Shader: ' + gl.getAttachedShaders(p).map(s => gl.getShaderInfoLog(s)).join('') + gl.getProgramInfoLog(p));
-    const at = { program: p };
-    for (const name of names.split(' ')) at[name] = gl.getUniformLocation(p, name);
-    return at;
+    return { program: p, names };
+  }
+  /** Whether the world can be drawn. It never waits: a browser that is kept waiting too long shuts its graphics down. */
+  function ready() {
+    if (finished || lost || !programs) return finished && !lost;
+    const done = gl.getExtension('KHR_parallel_shader_compile')?.COMPLETION_STATUS_KHR;
+    if (done && !Object.values(programs).every(at => gl.getProgramParameter(at.program, done))) return false;
+    for (const at of Object.values(programs)) {
+      const p = at.program;
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error('Shader: ' + gl.getAttachedShaders(p).map(s => gl.getShaderInfoLog(s)).join('') + gl.getProgramInfoLog(p));
+      gl.useProgram(p);
+      gl.uniform1i(gl.getUniformLocation(p, 'uOnce'), 1);
+      for (const name of at.names.split(' ')) at[name] = gl.getUniformLocation(p, name);
+    }
+    return finished = true;
   }
   function texture(kind, filter, fill) {
     const t = gl.createTexture();
@@ -567,8 +597,9 @@ export function createRenderer(canvas) {
 
   /** Everything the graphics card holds. Runs again when the browser takes the card away and gives it back. */
   function setUp() {
+    finished = false;
     programs = {
-      bake: program(QUAD_VS, BAKE_FS, 'uView uPlace uTiles uMap uWall uPal'),
+      bake: program(QUAD_VS, BAKE_FS, 'uView uPlace uTiles uMap uTurn uWall uPal'),
       floor: program(QUAD_VS, FLOOR_FS, 'uView uPlace uGround uLight uLayer uTime uEdge uFoam'),
       light: program(QUAD_VS, LIGHT_FS, 'uView uPlace uAmbient uClouds uTime'),
       sprite: program(SPRITE_VS, SPRITE_FS, 'uView uTime uArt uLight uScale'),
@@ -824,7 +855,14 @@ export function createRenderer(canvas) {
     gl.uniform4f(b.uPlace, cx * CHUNK - edge, cy * CHUNK - edge, reach, reach);
     gl.uniform4f(b.uView, (cx + 0.5) * CHUNK, (cy + 0.5) * CHUNK, reach / 2, -reach / 2);   // upside down, so row 0 is north
     gl.disable(gl.BLEND);
+    gl.uniform1i(b.uTurn, 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    gl.uniform1i(b.uTurn, 1);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.disable(gl.BLEND);
   }
 
   function drawGround() {
@@ -1446,7 +1484,7 @@ export function createRenderer(canvas) {
   function draw(state, dt, { hover = null, aim = null } = {}) {
     const from = performance.now(), real = Math.min(0.1, (from - last) / 1000);
     last = from;
-    if (lost || !map) return;
+    if (!map || !ready()) return;
     S = state;
     frame++;
     spent = painted = 0;
@@ -1706,10 +1744,10 @@ export function createRenderer(canvas) {
 
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; });
   canvas.addEventListener('webglcontextrestored', () => { lost = false; setUp(); freely = true; });
-  setUp();
+  setTimeout(setUp, 60);   // after the title, which would otherwise wait for the programs
 
   return {
-    setMap, draw, at, screen: screen_, zoomBy, resize, portrait, icon, mark,
+    setMap, draw, ready, at, screen: screen_, zoomBy, resize, portrait, icon, mark,
     stats: () => ({ ms: times.frame, last: times.last, map: times.map, sprites: count, lights: lampCount, painted, frames: frames.size, chunks: chunks.size, zoom }),
   };
 }

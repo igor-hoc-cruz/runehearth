@@ -15,10 +15,17 @@ const SAVE = 'runehearth.save', AUTOSAVE = 20000;
 const MOST_STEPS = 260;       // in one frame, so a slow computer slows the game down instead of choking on it
 const SLEEP_SPEED = 90;       // how fast the night passes
 
-const canvas = document.getElementById('world');
-const renderer = createRenderer(canvas), sound = createSound();
+const canvas = document.getElementById('world'), note = document.getElementById('note');
+const renderer = startRenderer(), sound = createSound();
 let S = null, speed = 1, paused = false, owed = 0, last = 0;
 let hover = null, aim = null;  // aim: a skill or a piece of furniture waiting for the player to choose where
+
+function say(text) { note.textContent = text; note.hidden = !text; }
+
+/** Without graphics there is no game, so the page says why instead of staying empty. */
+function startRenderer() {
+  try { return createRenderer(canvas); } catch (error) { say(error.message); throw error; }
+}
 
 /* ---------------------------------------------------------------- What the screens may do */
 
@@ -43,7 +50,7 @@ const game = {
     begin();
     return null;
   },
-  save, quit() { if (!save()) return; S = null; ui.title(); },
+  save, quit() { if (!save()) return; S = null; say(''); ui.title(); },
   exportSave: () => pack(S),
   importSave(text) { const next = unpack(text); S = next; begin(); },
   castSlot, tapWorld,
@@ -77,6 +84,9 @@ function frame(now) {
 
 function tick(dt) {
   if (!S) return;
+  const ready = renderer.ready();
+  if (ready !== note.hidden) say(ready ? '' : 'Painting the town…');
+  if (!ready) return;
   if (!paused && !ui.holds()) {
     owed += dt * pace();
     let steps = Math.min(MOST_STEPS, Math.floor(owed / DT));
