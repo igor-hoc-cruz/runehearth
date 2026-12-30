@@ -43,6 +43,8 @@ canvas { display: block; }
 .glyph.solid { fill: currentColor; stroke-width: 1; }
 .icon, .portrait { flex: none; }
 #ui > div { position: fixed; }
+/* What the page says while there is no world to show */
+#note { position: fixed; inset: 0; margin: auto; width: min(420px, calc(100% - 32px)); height: fit-content; padding: 20px; background: var(--paper); border-radius: 8px; font-size: 17px; text-align: center; }
 
 /* Parchment in a wooden frame with a brass line inside it. */
 .window { background: var(--paper) var(--paper-grain); border: 3px solid var(--wood); border-radius: 8px; box-shadow: inset 0 0 0 1px var(--brass), 0 8px 26px rgba(20, 10, 4, 0.45); display: flex; flex-direction: column; min-height: 0; }
