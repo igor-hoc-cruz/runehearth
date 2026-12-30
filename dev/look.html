@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Runehearth: everything that is drawn</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; background: #8fb860; font: 14px/1.4 "Trebuchet MS", system-ui, sans-serif; color: #3a2430; }
+  body { display: flex; flex-direction: column; }
+  form { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 10px; background: #fff6e2; border-bottom: 2px solid #6b4a3a; }
+  select, button, input { font: inherit; min-height: 30px; }
+  select { max-width: 46vw; }
+  output { font-variant-numeric: tabular-nums; }
+  main { position: relative; flex: 1; min-height: 0; overflow: auto; }
+  #world { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  [hidden] { display: none !important; }
+</style>
+<form>
+  <label>Show <select id="what"></select></label>
+  <label id="hours">Hour <input id="hour" type="range" min="0" max="23.9" step="0.1" value="12"></label>
+  <button type="button" id="fight">Stage a fight</button>
+  <output id="numbers"></output>
+</form>
+<main><canvas id="world" hidden></canvas><canvas id="sheet"></canvas></main>
+<script type="module">
+/*
+ * Every painting on one page. The galleries use art.js alone; the maps and the fight run the real renderer on a new game.
+ * For tests from the console: show(name), scene(map, hour, x, y), staged(), run(seconds), crowd(n), S, renderer.
+ */
+import * as art from '../js/art.js';
+import { createRenderer } from '../js/render.js';
+import { MAPS } from '../js/data/maps.js';
+import { MONSTERS } from '../js/data/monsters.js';
+import { ITEMS } from '../js/data/items.js';
+import { SKILLS } from '../js/data/skills.js';
+import { PEOPLE } from '../js/data/people.js';
+import { CLASSES } from '../js/data/classes.js';
+import { newGame, moveTo } from '../js/world.js';
+
+const $ = id => document.getElementById(id), sheet = $('sheet'), c = sheet.getContext('2d'), renderer = createRenderer($('world'));
+const HAIR = ['#7a4a2c', '#e0b060', '#3c3048', '#c8543c', '#8f6bd0', '#f0e0d0', '#5a8a70', '#e889a8'], SKIN = ['#f3cba8', '#e2ab80', '#b67a50', '#8a5638'], EYES = ['#4a7ab0', '#5a9a50', '#8a5a30', '#a04ab0'];
+const PAIRS = [['#4f7bd0', '#f0d27a'], ['#c8483f', '#f3e2b8'], ['#4d9a5a', '#e9d9a0'], ['#8357b8', '#f2c14e'], ['#e07ba0', '#fff0d8'], ['#2f8f98', '#f7d9a0'], ['#5a5470', '#d94f5c'], ['#d98a3c', '#6a4a8a']];
+const WEAPONS = ['sword', 'dagger', 'greatsword', 'spear', 'axe', 'mace', 'staff', 'bow', 'knuckle', 'katar', 'instrument', 'book'];
+const someone = (i, more) => ({ skin: SKIN[i % 4], hair: HAIR[(i * 5 + 1) % 8], hairStyle: art.HAIR_NAMES[i % 13], eyes: EYES[i % 4], outfit: art.OUTFIT_NAMES[i % 35], colour: PAIRS[(i * 3) % 8][0], colour2: PAIRS[(i * 3) % 8][1], extras: [], ...more });
+
+/** Lays things out in rows that fit the window. Each is { w, h, name, paint(c) } in units, its foot in the middle of the lower edge. */
+function lay(list, scale = 1, ground = '#a3cc6c') {
+  const room = Math.max(320, document.querySelector('main').clientWidth - 16), dense = Math.min(2, devicePixelRatio || 1);
+  let x = 0, y = 0, row = 0;
+  const spots = list.map(t => { const w = t.w * scale, h = t.h * scale + 16; if (x + w > room && x) { x = 0; y += row; row = 0; } const at = [x, y]; x += w; row = Math.max(row, h); return at; });
+  sheet.width = room * dense; sheet.height = Math.min(16000, (y + row) * dense);
+  sheet.style.width = room + 'px'; sheet.style.height = sheet.height / dense + 'px';
+  c.setTransform(dense, 0, 0, dense, 0, 0);
+  c.fillStyle = ground; c.fillRect(0, 0, room, y + row);
+  list.forEach((t, i) => {
+    const [px, py] = spots[i];
+    c.save(); c.translate(px + t.w * scale / 2, py + t.h * scale - 12 * scale); c.scale(scale, scale); t.paint(c); c.restore();
+    c.fillStyle = '#3a2430'; c.font = '10px "Trebuchet MS", sans-serif'; c.textAlign = 'center'; c.fillText(t.name, px + t.w * scale / 2, py + t.h * scale + 10);
+  });
+}
+const shade = (c, r) => { c.fillStyle = 'rgba(50,40,80,.28)'; c.beginPath(); c.ellipse(0, 0, r, r * 0.36, 0, 0, 7); c.fill(); };
+const person = (name, look, o, w = 92, h = 146) => ({ name, w, h, paint(c) { shade(c, 26); art.paintPerson(c, look, o); } });
+const bust = (name, look, mood, female = false) => ({ name, w: 176, h: 176, paint(c) { const t = document.createElement('canvas'); t.width = t.height = 352; art.paintPortrait(t, look, mood, female); c.drawImage(t, -88, -164, 176, 176); } });
+const objectsOf = () => { const seen = {}; for (const m of Object.values(MAPS)) for (const o of m.objects) seen[o.type + (o.style ?? '')] ??= { w: 1, h: 1, ...o }; for (const i of Object.values(ITEMS)) if (i.object) seen['own ' + i.id] ??= { type: i.object, x: 0, y: 0, w: i.w ?? 1, h: i.h ?? 1, dir: 0, seed: 3 }; return seen; };
+
+const GALLERIES = {
+  'Outfits, women': () => lay([0, 1, 2].flatMap(view => art.OUTFIT_NAMES.map((n, i) => person(n, someone(i), { view, female: true }))), 1.2),
+  'Outfits, men': () => lay([0, 1, 2].flatMap(view => art.OUTFIT_NAMES.map((n, i) => person(n, someone(i), { view }))), 1.2),
+  'Hair and extras': () => lay([...art.HAIR_NAMES.flatMap((n, i) => [0, 1, 2].map(view => person(n, someone(i, { hairStyle: n, outfit: 'tunic' }), { view, female: i % 2 === 0 }))), ...art.EXTRA_NAMES.flatMap((n, i) => [0, 1, 2].map(view => person(n, someone(i + 3, { extras: [n], outfit: 'dress', hairStyle: 'long' }), { view, female: true }, 124)))], 1.2),
+  'Poses and weapons': () => lay([
+    ...[['idle', 3], ['walk', 6], ['hurt', 1], ['sit', 1], ['rest', 1], ['sleep', 1], ['bed', 1], ['dead', 1], ['cast', 2], ['work', 2], ['cook', 2], ['fish', 2], ['read', 2], ['play', 2], ['pray', 2], ['bathe', 2], ['guard', 2]].flatMap(([pose, n]) => (pose === 'walk' ? [0, 1, 2] : [0, 1]).flatMap(view => Array.from({ length: n }, (_, frame) => person(`${pose} ${frame}`, someone(3, { outfit: 'tunic', hairStyle: 'ponytail' }), { pose, frame, view, female: true }, 124)))),
+    ...WEAPONS.flatMap(kind => [['ready', 0], ['hit', 0], ['hit', 1], ['hit', 2]].map(([pose, frame]) => person(`${kind} ${pose} ${frame}`, someone(4, { outfit: 'sword' }), { pose, frame, view: 1, weapon: { kind, colour: '#d6deea', colour2: '#c89a4a' }, shield: kind === 'sword' ? { colour: '#4f7bd0', colour2: '#f0d27a' } : null }, 170, 176)))], 1),
+  'People of the town': () => lay(Object.values(PEOPLE).map(p => person(p.name, p.look, { female: p.female }, 116)), 1.4),
+  'Portraits': () => lay([...Object.values(PEOPLE).slice(0, 12).flatMap(p => art.MOODS.map(m => [p, m])), ...art.EXTRA_NAMES.map((e, i) => [{ name: e, female: true, look: someone(i, { extras: [e] }) }, 'neutral'])].map(([p, mood]) => ({ name: `${p.name}, ${mood}`, w: 180, h: 180, paint(c) { const t = document.createElement('canvas'); t.width = t.height = 360; art.paintPortrait(t, p.look, mood, p.female); c.drawImage(t, -90, -168, 180, 180); } })), 1, '#7d6aa0'),
+  'Portraits, men': () => lay([...[0, 1, 5].flatMap(i => art.HAIR_NAMES.map((n, j) => bust(n, someone(i + 1, { hairStyle: n, hair: HAIR[(i + j) % 8], outfit: 'tunic' }), 'neutral'))), ...Object.values(PEOPLE).filter(p => !p.female).flatMap(p => art.MOODS.map(m => bust(`${p.name}, ${m}`, p.look, m))), ...Object.values(PEOPLE).slice(0, 6).map(p => bust(p.name, p.look, 'neutral', true))], 1, '#7d6aa0'),
+  'Hair, men': () => lay([0, 1, 2].flatMap(view => art.HAIR_NAMES.map((n, i) => person(n, someone(i, { hairStyle: n, outfit: 'tunic' }), { view }, 84, 132))), 1.15),
+  'Classes, men': () => lay([0, 1, 2].flatMap(view => Object.values(CLASSES).map((k, i) => person(k.name, { ...someone(i, { hairStyle: ['short', 'beard', 'messy', 'wavy'][i % 4] }), ...k.look }, { view }, 92, 146))), 1.5),
+  'Monsters': () => lay(Object.values(MONSTERS).flatMap(m => [['idle', 0], ['idle', 1], ['walk', 1], ['walk', 3], ['hit', 1], ['hit', 2], ['hurt', 0], ['dead', 0], ['back', 0]].map(([pose, frame]) => ({ name: `${m.name} ${pose}`, w: 130, h: 122, paint(c) { shade(c, 32); art.paintMonster(c, m.look, { pose: pose === 'back' ? 'idle' : pose, frame, back: pose === 'back', feral: m.mood === 'feral' }); } }))), 0.9),
+  'Objects and houses': () => lay(Object.entries(objectsOf()).map(([name, o]) => { const [l, t, r, b] = art.objectReach(o); return { name, w: o.w * 64 + l + r + 8, h: o.h * 64 + t + b + 12, paint(c) { c.translate(-(o.w * 64 + r - l) / 2, -b); art.paintObject(c, o); } }; }), 0.9),
+  'Trees, rocks, plants': () => lay(['town', 'meadow', 'woods', 'shore', 'desert', 'marsh', 'snowfield', 'ruins'].flatMap(t => [0, 1, 2, 3, 4, 5].map(v => ({ name: `${t} ${v}`, w: 160, h: 200, paint(c) { shade(c, 34); art.paintTree(c, t, v); } })))
+    .concat(['town', 'mine', 'crypt', 'keep', 'desert', 'snowfield'].flatMap(t => [0, 1, 2, 3].map(v => ({ name: `rock ${t} ${v}`, w: 90, h: 90, paint(c) { shade(c, 30); art.paintRock(c, t, v); } }))))
+    .concat(['grass', 'flower', 'reed', 'fern', 'shell', 'pebble', 'bones', 'mushroom', 'sprig', 'ice'].flatMap(k => [0, 1, 2].map(v => ({ name: `${k} ${v}`, w: 70, h: 80, paint(c) { art.paintTuft(c, k, 'meadow', v); } })))), 0.8),
+  'Icons and signs': () => lay([...art.ICON_NAMES.map((n, i) => ({ name: n, w: 42, h: 46, paint(c) { c.translate(0, -8); art.paintIcon(c, { shape: n, colour: PAIRS[i % 8][0], colour2: PAIRS[i % 8][1] }); } })), ...art.SIGN_NAMES.map(n => ({ name: n, w: 42, h: 46, paint(c) { c.translate(0, -8); art.paintSign(c, n); } })),
+    ...Object.values(ITEMS).slice(0, 90).map(i => ({ name: '', w: 38, h: 40, paint(c) { c.translate(0, -8); art.paintIcon(c, i.look); } }))], 1.7, '#fff6e2'),
+};
+
+/* ---- The world: a new game, moved to any map at any hour ---- */
+
+let S = null, timer = 0;
+const setHour = h => { S.clock = ((h * 60 - 480) % 1440 + 1440) % 1440 + 1440; };
+function view(world) { $('world').hidden = !world; sheet.hidden = world; $('hours').hidden = $('fight').hidden = !world; }
+/** Goes to a map; people who live there are placed, the rest stay out. Without x and y: the first gate. */
+window.scene = (map, h = 12, x, y) => {
+  view(true);
+  S = window.S = newGame({ look: someone(0, { outfit: 'novice', hairStyle: 'messy' }), seed: 7 });
+  const m = MAPS[map], gate = m.portals[0];
+  if (map !== 'home' || x !== undefined) moveTo(S, map, x ?? clampIn(gate.x + gate.w / 2, m.w, gate.x), y ?? clampIn(gate.y + gate.h / 2, m.h, gate.y));
+  setHour(h);
+  S.fx = [];
+  renderer.setMap(map, S);
+  run(0.3);
+  return tell();
+};
+const clampIn = (v, size) => Math.max(5, Math.min(size - 6, v));
+/** Draws this many seconds of the world in steps of a sixtieth, without the rules. */
+window.run = (seconds = 0.5) => { for (let i = 0; i < Math.max(1, Math.round(seconds * 60)); i++) { S.clock += 1 / 60; renderer.draw(S, 1 / 60, { hover: S.hover, aim: S.aim }); S.fx = []; } return tell(); };
+const tell = () => { const s = renderer.stats(); return ($('numbers').textContent = `${s.ms.toFixed(2)} ms a frame, map ${s.map.toFixed(0)} ms, ${s.sprites} sprites`); };
+/** A fight with every kind of effect, around the player. */
+window.staged = (skills = ['bash', 'fire-bolt', 'ice-bolt', 'lightning-bolt', 'heal', 'envenom', 'holy-light', 'spirit-dart']) => {
+  const p = S.player, types = Object.values(MONSTERS).filter(m => !m.boss), n = 6;
+  p.job = 'knight'; p.act = 'hit'; p.hitAt = S.clock; p.hp *= 0.6;
+  S.mobs = Array.from({ length: n }, (_, i) => { const t = i / n * 6.283, m = types[(i * 7 + 2) % types.length]; return { id: 'm' + i, kind: 'mob', type: m.id, name: m.name, map: p.map, x: p.x + Math.cos(t) * 3.6, y: p.y + Math.sin(t) * 2.3, dir: Math.cos(t) > 0 ? 1 : 3, hp: m.hp * (1 - i * 0.13), sp: 0, lv: m.lv, effects: i === 1 ? [{ id: 'poison' }, { id: 'slow' }] : i === 2 ? [{ id: 'freeze' }] : [], cast: i === 4 ? { skill: 'fire-bolt', target: 'player', start: S.clock - 0.5, end: S.clock + 1.2 } : null, path: [], act: i === 3 ? 'hit' : 'idle', hitAt: S.clock, target: 'player' }; });
+  p.target = 'm0';
+  p.dir = 3;
+  run(0.05);
+  skills.forEach((skill, i) => S.fx.push({ t: 'skill', skill, from: 'player', at: SKILLS[skill].target === 'foe' ? 'm' + i % n : 'player', x: p.x, y: p.y }));
+  S.fx.push({ t: 'hit', at: 'm0', n: 284, crit: true, el: 'neutral', from: 'player' }, { t: 'hit', at: 'm5', n: 96, el: 'fire', from: 'player', hits: 4 }, { t: 'hit', at: 'm1', n: 0, miss: true, from: 'player' }, { t: 'hit', at: 'player', n: 37, el: 'neutral', from: 'm3' }, { t: 'heal', at: 'player', n: 120, sp: 14 },
+    { t: 'say', who: 'm2', text: 'It is not that cold. It is a little cold.' }, { t: 'emote', who: 'm3', e: 'anger' });
+  S.drops = ['m4', 'm5'].map((id, i) => ({ id: 'd' + i, item: Object.keys(ITEMS)[i * 9 + 3], n: 1, x: p.x - 1.4 + i * 3, y: p.y + 1.4, until: 1e9 }));
+  return run(0.12);
+};
+/** Many people and monsters walking about, for timing. */
+window.crowd = (n = 60) => {
+  const types = Object.values(MONSTERS).filter(m => !m.boss), p = S.player;
+  S.mobs = Array.from({ length: n }, (_, i) => { const m = types[i % 24]; return { id: 'c' + i, kind: 'mob', type: m.id, name: m.name, map: p.map, x: p.x + (i % 12 - 6) * 1.7, y: p.y + (Math.floor(i / 12) - 2.5) * 2, dir: i % 4, hp: m.hp * 0.7, sp: 0, lv: m.lv, effects: [], cast: null, path: [], act: 'walk', target: null }; });
+  const all = [];
+  for (let i = 0; i < 240; i++) { S.clock += 1 / 60; if (i % 3 === 0) for (const m of S.mobs) { m.x += [0, -0.06, 0, 0.06][m.dir]; m.y += [0.06, 0, -0.06, 0][m.dir]; } if (i % 60 === 59) for (const m of S.mobs) m.dir = (m.dir + 2) % 4; if (i % 6 === 0) S.fx.push({ t: 'hit', at: 'c' + i % n, n: i * 7, from: 'player', crit: i % 5 === 0 }); renderer.draw(S, 1 / 60); S.fx = []; all.push(renderer.stats().last); }
+  const later = all.slice(60).sort((a, b) => a - b);
+  return { median: later[90], p95: later[171], worst: later[179], first: all[0], ...renderer.stats() };
+};
+Object.assign(window, { renderer, art, MAPS, ITEMS, MONSTERS, SKILLS, PEOPLE });
+
+/* ---- The page ---- */
+
+window.show = name => {
+  if (GALLERIES[name]) { view(false); GALLERIES[name](); $('numbers').textContent = ''; } else scene(name.replace('Map: ', ''), +$('hour').value);
+  $('what').value = name;
+};
+for (const n of [...Object.keys(GALLERIES), ...Object.keys(MAPS).map(m => 'Map: ' + m)]) $('what').add(new Option(n));
+$('what').onchange = () => show($('what').value);
+$('hour').oninput = () => { setHour(+$('hour').value); };
+$('fight').onclick = () => staged();
+addEventListener('resize', () => { if (GALLERIES[$('what').value]) GALLERIES[$('what').value](); });
+const canvas = $('world');
+canvas.onpointermove = e => { if (S) S.hover = renderer.at(e.offsetX, e.offsetY); };
+canvas.onclick = e => { const p = renderer.at(e.offsetX, e.offsetY); Object.assign(S.player, { x: p.x, y: p.y }); renderer.mark(p.x, p.y); };
+canvas.onwheel = e => { e.preventDefault(); renderer.zoomBy(Math.exp(-e.deltaY * 0.001)); };
+requestAnimationFrame(function loop() { if (S && !canvas.hidden) { S.clock += 1 / 60; renderer.draw(S, 1 / 60, { hover: S.hover, aim: S.aim }); S.fx = []; if (++timer % 30 === 0) tell(); } requestAnimationFrame(loop); });
+show(new URLSearchParams(location.search).get('show') ?? 'Outfits, women');
+</script>
+</html>
