@@ -574,7 +574,7 @@ export function createRenderer(canvas) {
   }
   /** Whether the world can be drawn. It never waits: a browser that is kept waiting too long shuts its graphics down. */
   function ready() {
-    if (finished || lost) return !lost;
+    if (finished || lost || !programs) return finished && !lost;
     const done = gl.getExtension('KHR_parallel_shader_compile')?.COMPLETION_STATUS_KHR;
     if (done && !Object.values(programs).every(at => gl.getProgramParameter(at.program, done))) return false;
     for (const at of Object.values(programs)) {
@@ -1744,7 +1744,7 @@ export function createRenderer(canvas) {
 
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; });
   canvas.addEventListener('webglcontextrestored', () => { lost = false; setUp(); freely = true; });
-  setUp();
+  setTimeout(setUp, 60);   // after the title, which would otherwise wait for the programs
 
   return {
     setMap, draw, ready, at, screen: screen_, zoomBy, resize, portrait, icon, mark,

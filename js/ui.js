@@ -386,7 +386,7 @@ export function createUi(game) {
 /** Paper and wood get a faint grain, made here so there is nothing to load. */
 function paper() {
   for (const [name, colour, long] of [['--paper-grain', '90, 60, 20', 1], ['--wood-grain', '0, 0, 0', 46]]) {
-    const canvas = Object.assign(document.createElement('canvas'), { width: 180, height: 180 }), c = canvas.getContext('2d');
+    const canvas = Object.assign(document.createElement('canvas'), { width: 180, height: 180 }), c = canvas.getContext('2d', { willReadFrequently: true });
     for (let i = 0; i < (long > 1 ? 130 : 900); i++) { c.fillStyle = `rgba(${colour}, ${Math.random() * (long > 1 ? 0.13 : 0.06)})`; c.fillRect(Math.random() * 180, Math.floor(Math.random() * 180), 1 + Math.random() * long * 2, 1); }
     document.documentElement.style.setProperty(name, `url(${canvas.toDataURL()})`);
   }
