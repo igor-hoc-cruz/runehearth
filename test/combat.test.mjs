@@ -769,3 +769,36 @@ test('when the chosen arrows run out he takes others, unless he put them away', 
   S.flags.ammo = null;
   assert.equal(C.derive(S, S.player).ammo, null);
 });
+
+test('a shield that breaks at the forge takes its guard with it', () => {
+  const S = world({ job: 'crusader' });
+  thing('t-frail', 'gear', { slot: 'shield', def: 3, classes: null, lv: 1 });
+  S.gear.frail = { item: 't-frail', refine: 9, cards: [] };
+  S.player.equip.shield = 'frail';
+  C.addEffect(S, S.player, 'raised-guard', 100, 5, S.player);
+  Object.assign(S.bag, { 'ore-fine': 99, 'ore-rough': 99 });
+  S.coins = 1e6;
+  for (let i = 0; i < 80 && S.gear.frail; i++) { S.gear.frail.refine = 9; C.refine(S, 'frail'); }
+  assert.ok(!S.gear.frail, 'broken by now');
+  assert.ok(!C.hasEffect(S.player, 'raised-guard'));
+});
+
+test('a spell whose target is gone costs nothing', () => {
+  const S = world({ job: 'mage', stats: { int: 60 } }), m = spawn(S);
+  S.player.skills = { 'fire-bolt': 10 };
+  full(S, S.player);
+  const { sp } = S.player;
+  assert.equal(C.startSkill(S, S.player, 'fire-bolt', m.id), null);
+  assert.ok(S.player.cast && S.player.sp < sp);
+  m.hp = 0;
+  run(S, 12);
+  assert.equal(S.player.cast, null);
+  assert.equal(S.player.sp, sp);
+});
+
+test('no change of class makes a man weaker', () => {
+  for (const { id, from, tier } of Object.values(CLASSES)) if (tier === 2) for (const lv of [40, 60, 99]) {
+    const hp = job => { const S = world({ job, lv }); return C.derive(S, S.player).maxHp; };
+    assert.ok(hp(id) >= hp(from), `${from} to ${id} at ${lv}: ${hp(from)} to ${hp(id)}`);
+  }
+});

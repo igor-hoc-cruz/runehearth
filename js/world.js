@@ -12,7 +12,7 @@ import { QUESTS } from './data/quests.js';
 import { PEOPLE } from './data/people.js';
 import { SKILLS } from './data/skills.js';
 import {
-  addEffect, attack, autoBuild, blocked, canUse, derive, equip, gainExp, hasEffect, hooks, startSkill, stepCombat, stepZones, unseen,
+  addEffect, attack, autoBuild, blocked, canUse, derive, equip, gainExp, hasEffect, hooks, reveal, startSkill, stepCombat, stepZones, unseen,
 } from './rules/combat.js';
 import { feed, happen, minuteLife, moodBonus, newLife, newPeople, placeOf, startAct, stopAct } from './rules/life.js';
 import { cheer, minuteSocial, newSocial, putOff, relation } from './rules/social.js';
@@ -186,11 +186,12 @@ function face(a, x, y) {
 
 /** Along the path at the actor's own speed. */
 function walk(S, a, faster = 1) {
-  if (!a.path.length || (a.cast && !derive(S, a).bonus.freeCast) || S.clock < a.busyUntil || blocked(a) || hasEffect(a, 'root')) {
+  const { speed, bonus } = a.path.length ? derive(S, a) : { speed: 0 };
+  if (speed <= 0 || (a.cast && !bonus.freeCast) || S.clock < a.busyUntil || blocked(a) || hasEffect(a, 'root')) {
     if (a.act === 'walk') a.act = 'idle';
     return;
   }
-  let left = derive(S, a).speed * faster * DT;
+  let left = speed * faster * DT;
   while (left > 0 && a.path.length) {
     const [x, y] = a.path[0], d = Math.hypot(x - a.x, y - a.y);
     face(a, x, y);
@@ -710,7 +711,7 @@ export function order(S, wish) {
     return;
   }
   if (p.act === 'sit' || p.act === 'sleep') p.act = 'idle';
-  if (wish.do !== 'skill' && wish.do !== 'stop' && hasEffect(p, 'play-dead')) startSkill(S, p, 'play-dead'); // up again
+  if (wish.do !== 'skill' && wish.do !== 'stop' && hasEffect(p, 'play-dead')) reveal(S, p); // up again
   if (wish.do === 'skill' && p.order) wish.fighting = p.order.do === 'attack' ? p.order.id : p.order.fighting;
   if (wish.do !== 'skill') p.target = wish.do === 'attack' ? wish.id : null;
   p.path = wish.do === 'walk' ? findPath(S, p.map, p, wish) : [];

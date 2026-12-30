@@ -282,7 +282,7 @@ export function removeEffect(actor, id) {
 }
 
 /** Out of the shadows: whatever was hiding this actor ends. */
-function reveal(S, a) {
+export function reveal(S, a) {
   if (!unseen(a)) return;
   a.effects = a.effects.filter(e => e.id !== 'hide' && !(SKILLS[e.id]?.fx(1).unseen));
 }
@@ -970,7 +970,10 @@ export function stepCombat(S, actor, dt) {
     // The target may have died, fled or hidden meanwhile; then the spell is lost.
     const f = k.fx(lv), lost = target && (!to || to.map !== a.map || (f.revive ? alive(to) : !alive(to))
       || (k.target === 'foe' && (!hostile(S, a, to) || unseen(to) || distance(a, to) > rangeOf(S, a, skill) + 4)));
-    if (lost) emit(S, { t: 'cast', who: a.id, skill: null, seconds: 0, broken: true });
+    if (lost) {
+      if (a.kind !== 'mob') a.sp += Math.ceil(paid.sp ?? 0);
+      emit(S, { t: 'cast', who: a.id, skill: null, seconds: 0, broken: true });
+    }
     else finish(S, a, skill, lv, to || null, to ? to.x : x, to ? to.y : y, paid);
   }
   if (a.kind !== 'mob') recover(S, a, dt);
@@ -1093,6 +1096,7 @@ export function changeClass(S, actor, id) {
   Object.assign(a, { job: id, jobLv: 1, jobExp: 0 });
   if (a === S.player && a.look) Object.assign(a.look, CLASSES[id].look);
   for (const slot in a.equip) if (cannotWear(a, ITEMS[S.gear[a.equip[slot]].item])) delete a.equip[slot];
+  fit(S, a);
   emit(S, { t: 'job', who: a.id });
   return null;
 }
@@ -1218,7 +1222,7 @@ export function refine(S, uid) {
     gear.refine++;
     return 'done';
   }
-  for (const p of [S.player, ...Object.values(S.people)]) for (const slot in p.equip) if (p.equip[slot] === uid) delete p.equip[slot];
+  for (const p of [S.player, ...Object.values(S.people)]) for (const slot in p.equip) if (p.equip[slot] === uid) { delete p.equip[slot]; fit(S, p); }
   delete S.gear[uid];
   return 'broken';
 }
