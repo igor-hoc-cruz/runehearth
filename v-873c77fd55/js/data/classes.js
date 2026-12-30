@@ -94,7 +94,7 @@ const list = [
     plan: { stats: { dex: 4, int: 2, agi: 2, vit: 1 }, skills: ['music-lessons', 'chord-strike', 'war-drum', 'hearthsong', 'march-of-morning', 'encore', 'lullaby'] } },
   { id: 'priest', name: 'Priest', tier: 2, from: 'acolyte', maxJob: 50,
     text: 'The reason a party comes home. Calls back the fallen and lays the undead to rest.',
-    weapons: ['fist', 'mace', 'staff', 'book'], hp: [5, 0.75], sp: [10, 8],
+    weapons: ['fist', 'mace', 'staff', 'book'], hp: [11, 0.75], sp: [10, 8],
     delay: { fist: 0.8, mace: 1.2, staff: 1.2, book: 1.2 },
     jobBonus: rises({ int: 9, vit: 5, str: 5, dex: 4, luk: 4, agi: 3 }), look: { outfit: 'priest', colour: '#f0ede4', colour2: '#a83a4a' },
     plan: { stats: { int: 4, dex: 3, vit: 2 }, skills: ['resurrection', 'aegis', 'sanctuary', 'deep-breath', 'laying-of-arms', 'gloria', 'mend-spirit'] } },
